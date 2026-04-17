@@ -1,0 +1,4 @@
+.wrangler/
+cloudflare-worker/.wrangler/
+node_modules/
+.vercel/

@@ -1,0 +1,182 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vercel ETL Pipeline</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: Inter, system-ui, sans-serif;
+      background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 45%, #f3f4f6 100%);
+    }
+    .card { background: #fff; border-radius: 16px; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.08); }
+    .node { border: 1px solid #e5e7eb; border-radius: 10px; min-width: 160px; }
+    .node.active { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18); border-color: #2563eb; }
+    .arrow { width: 40px; height: 2px; background: #64748b; position: relative; }
+    .arrow::after { content: ''; position: absolute; right: 0; top: 50%; width: 8px; height: 8px; border-top: 2px solid #64748b; border-right: 2px solid #64748b; transform: translateY(-50%) rotate(45deg); }
+    .status { white-space: pre-wrap; }
+  </style>
+</head>
+<body class="min-h-screen py-8 px-4">
+  <main class="card max-w-5xl mx-auto p-8">
+    <header class="text-center mb-8">
+      <h1 class="text-4xl font-extrabold text-slate-800">Vercel ETL Pipeline</h1>
+      <p class="text-slate-600 mt-2">Frontend + serverless API hosted together on Vercel with instant cleaned CSV download.</p>
+    </header>
+
+    <section class="mb-8 border border-slate-200 rounded-xl bg-slate-50 p-5">
+      <h2 class="text-xl font-bold text-slate-800 text-center mb-4">Data Flow</h2>
+      <div class="flex flex-col md:flex-row gap-4 md:gap-6 items-center justify-center">
+        <div class="node p-3 text-center" data-stage="extract">
+          <h3 class="font-semibold">Extract</h3>
+          <p class="text-sm text-slate-600">CSV Upload / API URL</p>
+        </div>
+        <div class="arrow hidden md:block"></div>
+        <div class="node p-3 text-center" data-stage="transform">
+          <h3 class="font-semibold">Transform</h3>
+          <p class="text-sm text-slate-600">Vercel Function</p>
+        </div>
+        <div class="arrow hidden md:block"></div>
+        <div class="node p-3 text-center" data-stage="load">
+          <h3 class="font-semibold">Load</h3>
+          <p class="text-sm text-slate-600">Download Cleaned CSV</p>
+        </div>
+      </div>
+      <div id="flow-text" class="mt-4 bg-white border border-slate-200 rounded-lg p-3 text-sm text-slate-700"></div>
+    </section>
+
+    <section class="grid md:grid-cols-2 gap-6">
+      <div class="border border-slate-200 rounded-xl p-5 bg-slate-50">
+        <h2 class="text-2xl font-bold mb-2">Clean Uploaded CSV</h2>
+        <p class="text-sm text-slate-600 mb-4">Upload CSV, clean it in API route, and auto-download cleaned CSV.</p>
+        <input id="file-input" type="file" accept=".csv,text/csv" class="block w-full text-sm text-slate-500 mb-4 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:bg-blue-50 file:text-blue-700" />
+        <button id="upload-button" class="w-full rounded-full bg-orange-500 hover:bg-orange-600 text-white font-bold py-3">Upload and Clean</button>
+      </div>
+
+      <div class="border border-slate-200 rounded-xl p-5 bg-slate-50">
+        <h2 class="text-2xl font-bold mb-2">Clean From API</h2>
+        <p class="text-sm text-slate-600 mb-4">Provide API URL (JSON array), clean and download CSV.</p>
+        <input id="api-input" type="text" class="w-full border border-slate-300 rounded-lg p-3 mb-4" placeholder="https://example.com/data" />
+        <button id="api-button" class="w-full rounded-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3">Fetch and Clean</button>
+      </div>
+    </section>
+
+    <section class="mt-6 border border-slate-200 rounded-xl p-4 bg-white">
+      <p class="text-xs text-slate-500">Using same-origin Vercel APIs: <code>/api/clean-upload</code> and <code>/api/clean-from-source</code>.</p>
+      <div id="status" class="status mt-2 text-sm text-slate-700 font-medium">Ready.</div>
+    </section>
+  </main>
+
+  <script>
+    const API_BASE_URL = '';
+
+    const statusEl = document.getElementById('status');
+    const fileInput = document.getElementById('file-input');
+    const apiInput = document.getElementById('api-input');
+    const flowText = document.getElementById('flow-text');
+
+    const flowSteps = [
+      { id: 'extract', text: 'Extract: User gives file or API URL.' },
+      { id: 'transform', text: 'Transform: API route trims values, removes duplicates, and handles missing data.' },
+      { id: 'load', text: 'Load: User downloads cleaned CSV directly from response.' }
+    ];
+
+    let flowIndex = 0;
+    const allNodes = document.querySelectorAll('.node');
+
+    function setStatus(message, tone = 'neutral') {
+      statusEl.textContent = message;
+      statusEl.className = 'status mt-2 text-sm font-medium';
+      if (tone === 'error') statusEl.classList.add('text-red-700');
+      else if (tone === 'success') statusEl.classList.add('text-green-700');
+      else statusEl.classList.add('text-slate-700');
+    }
+
+    function runFlow() {
+      allNodes.forEach((n) => n.classList.remove('active'));
+      const current = flowSteps[flowIndex];
+      document.querySelector(`[data-stage="${current.id}"]`)?.classList.add('active');
+      flowText.textContent = current.text;
+      flowIndex = (flowIndex + 1) % flowSteps.length;
+    }
+
+    function downloadCsv(content, filename) {
+      const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(link.href);
+    }
+
+    async function cleanUpload() {
+      if (!fileInput.files.length) {
+        setStatus('Please choose a CSV file first.', 'error');
+        return;
+      }
+
+      const form = new FormData();
+      form.append('file', fileInput.files[0]);
+      setStatus('Uploading and cleaning...');
+
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/clean-upload`, { method: 'POST', body: form });
+        if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data.cleanedCsv) throw new Error('No cleanedCsv in response');
+        downloadCsv(data.cleanedCsv, data.cleanedFilename || 'cleaned.csv');
+        setStatus(
+          `Done.\nRows kept: ${data.summary?.rowsKept ?? 'n/a'}\nDuplicates removed: ${data.summary?.duplicatesRemoved ?? 'n/a'}\nDownloaded: ${data.cleanedFilename || 'cleaned.csv'}`,
+          'success'
+        );
+      } catch (err) {
+        if (String(err.message).includes('Failed to fetch')) {
+          setStatus('Upload clean failed: Could not reach API endpoint. Check Vercel deployment and retry.', 'error');
+        } else {
+          setStatus(`Upload clean failed: ${err.message}`, 'error');
+        }
+      }
+    }
+
+    async function cleanFromApi() {
+      const input = apiInput.value.trim();
+      if (!input) {
+        setStatus('Please enter API URL.', 'error');
+        return;
+      }
+
+      setStatus('Fetching API and cleaning...');
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/clean-from-source`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ input })
+        });
+        if (!res.ok) throw new Error(`API HTTP ${res.status}`);
+        const data = await res.json();
+        if (!data.cleanedCsv) throw new Error('No cleanedCsv in response');
+        downloadCsv(data.cleanedCsv, data.cleanedFilename || 'cleaned_from_api.csv');
+        setStatus(
+          `Done.\nSource: ${input}\nRows kept: ${data.summary?.rowsKept ?? 'n/a'}\nDuplicates removed: ${data.summary?.duplicatesRemoved ?? 'n/a'}\nDownloaded: ${data.cleanedFilename || 'cleaned_from_api.csv'}`,
+          'success'
+        );
+      } catch (err) {
+        if (String(err.message).includes('Failed to fetch')) {
+          setStatus('API clean failed: Could not reach API endpoint. Check Vercel deployment and retry.', 'error');
+        } else {
+          setStatus(`API clean failed: ${err.message}`, 'error');
+        }
+      }
+    }
+
+    document.getElementById('upload-button').addEventListener('click', cleanUpload);
+    document.getElementById('api-button').addEventListener('click', cleanFromApi);
+
+    runFlow();
+    setInterval(runFlow, 3000);
+  </script>
+</body>
+</html>
